@@ -306,7 +306,7 @@ export default function App() {
                   {/* Left: Headline & Primary CTAs */}
                   <div className="flex flex-col justify-center lg:col-span-6">
                     <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-5xl [text-wrap:balance]">
-                      Biến giờ gọi tên thành gameshow 3D/4D cực cuốn
+                      Game show gọi tên vui nhộn
                     </h1>
                     <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600">
                       Dán danh sách học sinh của lớp, chọn bất kỳ trò nào trong 20 sân khấu 3D/4D kèm bình luận viên hài hước, nhịp tim tăng dần, hiệu ứng rung lắc kịch tính và cúp vàng vinh danh sau 15 giây.
