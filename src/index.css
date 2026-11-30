@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes winner-flash-ring {
+  0%, 100% {
+    border-color: #f59e0b;
+    background-color: #fffbeb;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55), 0 0 18px rgba(245, 158, 11, 0.35);
+    transform: scale(1);
+  }
+  50% {
+    border-color: #2563eb;
+    background-color: #eff6ff;
+    box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.25), 0 0 24px rgba(37, 99, 235, 0.45);
+    transform: scale(1.03);
+  }
+}
+
+@keyframes table-name-flash {
+  0%, 100% {
+    border-color: #f59e0b;
+    background-color: #fef3c7;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.35);
+  }
+  50% {
+    border-color: #ef4444;
+    background-color: #fee2e2;
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.25);
+  }
+}
+
+@keyframes arena-shake-4d {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  15% { transform: translate3d(-4px, 2px, 0) rotate(-0.4deg); }
+  30% { transform: translate3d(4px, -3px, 0) rotate(0.45deg); }
+  45% { transform: translate3d(-3px, -2px, 0) rotate(-0.3deg); }
+  60% { transform: translate3d(3px, 3px, 0) rotate(0.35deg); }
+  75% { transform: translate3d(-2px, 1px, 0) rotate(-0.2deg); }
+}
+
+@keyframes bubble-float-4d {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.88);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.03);
+  }
+  82% {
+    opacity: 1;
+    transform: translate3d(0, -10px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -22px, 0) scale(0.95);
+  }
+}
+
+.animate-winner-flash {
+  animation: winner-flash-ring 0.65s ease-in-out infinite;
+}
+
+.animate-table-flash {
+  animation: table-name-flash 0.75s ease-in-out infinite;
+}
+
+.animate-arena-shake {
+  animation: arena-shake-4d 0.32s ease-in-out infinite;
+}
+
+.animate-bubble-float {
+  animation: bubble-float-4d 2.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
