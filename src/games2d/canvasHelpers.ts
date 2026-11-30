@@ -99,3 +99,18 @@ export function selectContenders(
     winnerIdxInContenders: subset.indexOf(winnerName),
   };
 }
+
+export function pickDecoyIndex(
+  contendersCount: number,
+  winnerIdx: number,
+  twistEnabled = true
+): number | null {
+  if (!twistEnabled || contendersCount < 2) return null;
+  // ~82% chance of dramatic last-second plot twist so students never know if the leader is safe!
+  if (Math.random() > 0.82) return null;
+  const candidates: number[] = [];
+  for (let i = 0; i < contendersCount; i++) {
+    if (i !== winnerIdx) candidates.push(i);
+  }
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}

@@ -1,9 +1,9 @@
 import { CanvasEngineState, Game2DEngine } from '../types/picker';
-import { playBounce, playPop, playTick } from '../utils/sound';
-import { ARENA_PALETTE, drawNamePill, roundRectPath, selectContenders } from './canvasHelpers';
+import { playBoing, playBounce, playPop, playTick, playWhoosh } from '../utils/sound';
+import { ARENA_PALETTE, drawNamePill, pickDecoyIndex, roundRectPath, selectContenders } from './canvasHelpers';
 
 // ============================================================================
-// GAME 11: Trò Chơi Ghế Nhạc (Musical Chairs)
+// GAME 11: Trò Chơi Ghế Nhạc (Musical Chairs + Fake-Out Final Chair Twist)
 // ============================================================================
 export function createMusicalChairsEngine(): Game2DEngine {
   interface Player {
@@ -12,48 +12,60 @@ export function createMusicalChairsEngine(): Game2DEngine {
     angle: number;
     alive: boolean;
     isWinner: boolean;
+    isDecoy: boolean;
     eliminateAt: number;
   }
 
   let players: Player[] = [];
   let winnerName = '';
+  let decoyName: string | null = null;
   let finished = false;
+  let twistSoundPlayed = false;
   let lastBeat = 0;
-  let elimOrder: number[] = [];
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex) {
+    init(students, fairWinnerIndex, _w, _h, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 10);
       winnerName = contenders[winnerIdxInContenders];
+      const decoyIdx = pickDecoyIndex(contenders.length, winnerIdxInContenders, twistEnabled);
+      decoyName = decoyIdx !== null ? contenders[decoyIdx] : null;
       finished = false;
+      twistSoundPlayed = false;
       lastBeat = 0;
 
-      const losers = contenders
+      const others = contenders
         .map((_, i) => i)
-        .filter((i) => i !== winnerIdxInContenders)
+        .filter((i) => i !== winnerIdxInContenders && i !== decoyIdx)
         .sort(() => Math.random() - 0.5);
-      elimOrder = losers;
 
       players = contenders.map((name, i) => {
-        const orderPos = losers.indexOf(i);
-        const elimAt =
-          i === winnerIdxInContenders
-            ? 999
-            : 1.6 + ((orderPos + 1) / Math.max(1, losers.length)) * (duration - 2.0);
+        const isWinner = i === winnerIdxInContenders;
+        const isDecoy = decoyIdx !== null && i === decoyIdx;
+        let elimAt = 999;
+        if (isDecoy) {
+          elimAt = duration - 0.65;
+        } else if (!isWinner) {
+          const orderPos = others.indexOf(i);
+          elimAt = 1.4 + ((orderPos + 1) / Math.max(1, others.length)) * (duration - 4.2);
+        }
         return {
           name,
           color: ARENA_PALETTE[i % ARENA_PALETTE.length],
           angle: (i / contenders.length) * Math.PI * 2,
           alive: true,
-          isWinner: i === winnerIdxInContenders,
+          isWinner,
+          isDecoy,
           eliminateAt: elimAt,
         };
       });
     },
 
     update(dt, elapsed, _w, _h, soundEnabled): CanvasEngineState {
+      const t = Math.min(1, elapsed / duration);
       const aliveCountBefore = players.filter((p) => p.alive).length;
+      const isTwistWindow = decoyName !== null && elapsed >= duration - 1.3 && !finished;
+
       players.forEach((p) => {
         if (p.alive) {
           p.angle += dt * (1.8 + (10 - aliveCountBefore) * 0.12);
@@ -64,28 +76,43 @@ export function createMusicalChairsEngine(): Game2DEngine {
         }
       });
 
+      if (isTwistWindow && !twistSoundPlayed) {
+        twistSoundPlayed = true;
+        playBoing(soundEnabled);
+      }
+
       const alivePlayers = players.filter((p) => p.alive);
       if (elapsed - lastBeat > 0.25 && alivePlayers.length > 1) {
         lastBeat = elapsed;
         playTick(soundEnabled, 620);
       }
 
-      if (alivePlayers.length <= 1 && !finished) {
+      if (alivePlayers.length <= 1 && t >= 0.96 && !finished) {
         finished = true;
       }
 
+      const apparent = decoyName && elapsed >= 11.2 && elapsed < duration - 1.3 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `Người trụ lại chiếc ghế cuối cùng: ${winnerName}`
-          : alivePlayers.length <= 3
-            ? `Chỉ còn ${alivePlayers.length} bạn tranh ghế cuối!`
-            : 'Nhạc đang phát — Các bạn xoay quanh vòng ghế!',
+          ? decoyName
+            ? `CÚ CƯỚP GHẾ PHÚT CHÓT! Người chiến thắng: ${winnerName}`
+            : `Người trụ lại chiếc ghế cuối cùng: ${winnerName}`
+          : isTwistWindow
+            ? `KHÔNG THỂ TIN NỔI!! ${decoyName} vừa bước hụt khỏi chiếc ghế cuối!!`
+            : apparent
+              ? `${apparent} đang ngồi chễm chệ trên ghế cuối... Khoan!!`
+              : alivePlayers.length <= 3
+                ? `Chỉ còn ${alivePlayers.length} bạn tranh ghế cuối!`
+                : 'Nhạc đang phát — Các bạn xoay quanh vòng ghế!',
         remainingText: `Còn trên sân: ${alivePlayers.length}/${players.length}`,
         winner: finished ? winnerName : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
-    draw(ctx, width, height) {
+    draw(ctx, width, height, elapsed) {
       ctx.fillStyle = '#FAF5FF';
       ctx.fillRect(0, 0, width, height);
 
@@ -95,7 +122,6 @@ export function createMusicalChairsEngine(): Game2DEngine {
       const aliveList = players.filter((p) => p.alive);
       const chairs = Math.max(1, aliveList.length - 1);
 
-      // Draw inner chairs circle
       for (let c = 0; c < chairs; c++) {
         const ca = (c / chairs) * Math.PI * 2;
         const chx = cx + Math.cos(ca) * (orbitR * 0.45);
@@ -108,48 +134,60 @@ export function createMusicalChairsEngine(): Game2DEngine {
         ctx.stroke();
       }
 
-      // Draw orbiting students
       players.forEach((p) => {
         if (!p.alive) return;
-        const px = cx + Math.cos(p.angle) * orbitR;
-        const py = cy + Math.sin(p.angle) * orbitR;
+        const isApparentFakeSeat = decoyName !== null && p.isDecoy && elapsed >= 11.2 && elapsed < duration - 1.3;
+        const radius = isApparentFakeSeat ? orbitR * 0.45 : orbitR;
+        const px = cx + Math.cos(p.angle) * radius;
+        const py = cy + Math.sin(p.angle) * radius;
 
         ctx.beginPath();
-        ctx.arc(px, py, 16, 0, Math.PI * 2);
+        ctx.arc(px, py, isApparentFakeSeat ? 19 : 16, 0, Math.PI * 2);
         ctx.fillStyle = p.color;
         ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = isApparentFakeSeat ? '#FACC15' : '#FFFFFF';
+        ctx.lineWidth = isApparentFakeSeat ? 3.5 : 2.5;
         ctx.stroke();
 
-        drawNamePill(ctx, p.name, px, py + 26, 'rgba(255,255,255,0.95)', '#0F172A', 10.5);
+        drawNamePill(
+          ctx,
+          p.name,
+          px,
+          py + 26,
+          isApparentFakeSeat ? '#FEF3C7' : 'rgba(255,255,255,0.95)',
+          '#0F172A',
+          10.5,
+          isApparentFakeSeat ? '#D97706' : undefined
+        );
       });
-
-      void elimOrder;
     },
   };
 }
 
 // ============================================================================
-// GAME 12: Bom Hẹn Giờ Truyền Tay (Hot Potato Fuse Bomb)
+// GAME 12: Bom Hẹn Giờ Truyền Tay (Hot Potato + Last-Second Panic Throw Twist)
 // ============================================================================
 export function createHotPotatoEngine(): Game2DEngine {
   let players: { name: string; x: number; y: number; color: string }[] = [];
   let winnerIdx = 0;
+  let decoyIdx: number | null = null;
   let currentHolder = 0;
   let passTimer = 0;
-  let passInterval = 0.35;
+  let passInterval = 0.25;
   let finished = false;
+  let twistSoundPlayed = false;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex, width, height) {
+    init(students, fairWinnerIndex, width, height, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 12);
       winnerIdx = winnerIdxInContenders;
+      decoyIdx = pickDecoyIndex(contenders.length, winnerIdx, twistEnabled);
       currentHolder = 0;
       passTimer = 0;
-      passInterval = 0.25;
+      passInterval = 0.24;
       finished = false;
+      twistSoundPlayed = false;
 
       const cx = width / 2;
       const cy = height / 2 + 8;
@@ -167,18 +205,36 @@ export function createHotPotatoEngine(): Game2DEngine {
 
     update(dt, elapsed, _w, _h, soundEnabled): CanvasEngineState {
       const t = Math.min(1, elapsed / duration);
+      const isTwistWindow = decoyIdx !== null && t >= 0.89 && t < 1;
+
       if (!finished) {
-        passTimer += dt;
-        // Speed up passes then slow down right before landing on winner!
-        passInterval = t < 0.65 ? 0.16 : 0.24 + (t - 0.65) * 0.45;
-        if (passTimer >= passInterval) {
-          passTimer = 0;
-          if (t > 0.88) {
-            currentHolder = winnerIdx;
-          } else {
-            currentHolder = (currentHolder + 1) % players.length;
+        if (decoyIdx !== null && t >= 0.74 && t < 0.89) {
+          // Bomb freezes ominously on DECOY!
+          currentHolder = decoyIdx;
+          passTimer += dt;
+          if (passTimer >= 0.3) {
+            passTimer = 0;
+            playTick(soundEnabled, 880);
           }
-          playTick(soundEnabled, 520 + t * 480);
+        } else if (decoyIdx !== null && t >= 0.89 && t < 1) {
+          // PANIC YEET! Decoy tosses bomb right onto winner at the very last second!
+          if (!twistSoundPlayed) {
+            twistSoundPlayed = true;
+            playWhoosh(soundEnabled);
+          }
+          currentHolder = winnerIdx;
+        } else {
+          passTimer += dt;
+          passInterval = t < 0.65 ? 0.16 : 0.24 + (t - 0.65) * 0.45;
+          if (passTimer >= passInterval) {
+            passTimer = 0;
+            if (decoyIdx === null && t > 0.88) {
+              currentHolder = winnerIdx;
+            } else {
+              currentHolder = (currentHolder + 1) % players.length;
+            }
+            playTick(soundEnabled, 520 + t * 480);
+          }
         }
 
         if (t >= 1) {
@@ -189,14 +245,25 @@ export function createHotPotatoEngine(): Game2DEngine {
       }
 
       const holderName = players[currentHolder]?.name ?? '';
+      const decoyName = decoyIdx !== null ? players[decoyIdx]?.name : undefined;
+      const apparent = decoyName && t >= 0.74 && t < 0.89 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `BÙM! Quả bom gọi tên: ${holderName}`
-          : t > 0.72
-            ? 'Dây cháy gần hết rồi — Chuẩn bị nổ!'
-            : 'Quả bom đang chuyền tay cực nhanh!',
+          ? decoyName
+            ? `CÚ NÉM CHẠY NẠN! Quả bom nổ đúng tay: ${holderName}`
+            : `BÙM! Quả bom gọi tên: ${holderName}`
+          : isTwistWindow
+            ? `QUÁ NHANH QUÁ NGUY HIỂM! ${decoyName} vừa ném bom sang ${players[winnerIdx].name}!!`
+            : apparent
+              ? `Dây cháy sát nút rồi!! ${apparent} đang ôm quả bom!!`
+              : t > 0.65
+                ? 'Dây cháy gần hết rồi — Chuẩn bị nổ!'
+                : 'Quả bom đang chuyền tay cực nhanh!',
         remainingText: `Đang giữ bom: ${holderName}`,
         winner: finished ? players[winnerIdx].name : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
@@ -207,7 +274,6 @@ export function createHotPotatoEngine(): Game2DEngine {
       const cx = width / 2;
       const cy = height / 2 + 8;
 
-      // Dashed ring
       ctx.strokeStyle = '#FDBA74';
       ctx.lineWidth = 2;
       ctx.setLineDash([8, 8]);
@@ -238,7 +304,6 @@ export function createHotPotatoEngine(): Game2DEngine {
         );
       });
 
-      // Draw bomb near current holder
       const holder = players[currentHolder];
       if (holder) {
         const bx = holder.x + (cx - holder.x) * 0.34;
@@ -251,7 +316,6 @@ export function createHotPotatoEngine(): Game2DEngine {
         ctx.arc(0, 0, 14, 0, Math.PI * 2);
         ctx.fillStyle = '#0F172A';
         ctx.fill();
-        // Fuse spark
         ctx.strokeStyle = '#F59E0B';
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -269,7 +333,7 @@ export function createHotPotatoEngine(): Game2DEngine {
 }
 
 // ============================================================================
-// GAME 13: Mưa Thiên Thạch Sinh Tồn (Meteor Dodge)
+// GAME 13: Mưa Thiên Thạch Sinh Tồn (Meteor Dodge + Wind Deflect Twist)
 // ============================================================================
 export function createMeteorDodgeEngine(): Game2DEngine {
   interface Runner {
@@ -279,6 +343,7 @@ export function createMeteorDodgeEngine(): Game2DEngine {
     color: string;
     alive: boolean;
     isWinner: boolean;
+    isDecoy: boolean;
     hitAt: number;
   }
   interface Meteor {
@@ -291,38 +356,55 @@ export function createMeteorDodgeEngine(): Game2DEngine {
   let runners: Runner[] = [];
   let meteors: Meteor[] = [];
   let winnerName = '';
+  let decoyName: string | null = null;
   let finished = false;
+  let twistSoundPlayed = false;
   let meteorSpawnTimer = 0;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex, width) {
+    init(students, fairWinnerIndex, width, _h, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 10);
       winnerName = contenders[winnerIdxInContenders];
+      const decoyIdx = pickDecoyIndex(contenders.length, winnerIdxInContenders, twistEnabled);
+      decoyName = decoyIdx !== null ? contenders[decoyIdx] : null;
       finished = false;
+      twistSoundPlayed = false;
       meteors = [];
       meteorSpawnTimer = 0;
 
-      const losers = contenders
+      const others = contenders
         .map((_, i) => i)
-        .filter((i) => i !== winnerIdxInContenders)
+        .filter((i) => i !== winnerIdxInContenders && i !== decoyIdx)
         .sort(() => Math.random() - 0.5);
 
       runners = contenders.map((name, i) => {
-        const order = losers.indexOf(i);
+        const isWinner = i === winnerIdxInContenders;
+        const isDecoy = decoyIdx !== null && i === decoyIdx;
+        let hitAt = 999;
+        if (isDecoy) {
+          hitAt = duration - 0.65;
+        } else if (!isWinner) {
+          const order = others.indexOf(i);
+          hitAt = 1.4 + ((order + 1) / Math.max(1, others.length)) * (duration - 4.0);
+        }
         return {
           name,
           x: 70 + (i / Math.max(1, contenders.length - 1)) * (width - 140),
           vx: (Math.random() > 0.5 ? 1 : -1) * (50 + Math.random() * 55),
           color: ARENA_PALETTE[i % ARENA_PALETTE.length],
           alive: true,
-          isWinner: i === winnerIdxInContenders,
-          hitAt: i === winnerIdxInContenders ? 999 : 1.4 + ((order + 1) / Math.max(1, losers.length)) * (duration - 1.8),
+          isWinner,
+          isDecoy,
+          hitAt,
         };
       });
     },
 
     update(dt, elapsed, width, height, soundEnabled): CanvasEngineState {
+      const t = Math.min(1, elapsed / duration);
+      const isTwistWindow = decoyName !== null && elapsed >= duration - 1.4 && !finished;
+
       meteorSpawnTimer += dt;
       if (meteorSpawnTimer > 0.14 && !finished) {
         meteorSpawnTimer = 0;
@@ -349,17 +431,32 @@ export function createMeteorDodgeEngine(): Game2DEngine {
         }
       });
 
+      if (isTwistWindow && !twistSoundPlayed) {
+        twistSoundPlayed = true;
+        playBoing(soundEnabled);
+      }
+
       const alive = runners.filter((r) => r.alive);
-      if (alive.length <= 1 && !finished) {
+      if (alive.length <= 1 && t >= 0.96 && !finished) {
         finished = true;
       }
 
+      const apparent = decoyName && elapsed >= 11.4 && elapsed < duration - 1.4 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `Người sống sót cuối cùng: ${winnerName}`
-          : 'Mưa thiên thạch đang trút xuống — Né nhanh!',
+          ? decoyName
+            ? `CÚ NÉ THẦN SẦU! Người sống sót cuối cùng: ${winnerName}`
+            : `Người sống sót cuối cùng: ${winnerName}`
+          : isTwistWindow
+            ? `GIÓ ĐỔI CHIỀU!! Thiên thạch bẻ lái trúng ngay ${decoyName}!!`
+            : apparent
+              ? `${apparent} đứng vững vàng nhất... Khoan đã!!`
+              : 'Mưa thiên thạch đang trút xuống — Né nhanh!',
         remainingText: `Còn sống sót: ${alive.length}/${runners.length}`,
         winner: finished ? winnerName : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
@@ -367,11 +464,9 @@ export function createMeteorDodgeEngine(): Game2DEngine {
       ctx.fillStyle = '#0F172A';
       ctx.fillRect(0, 0, width, height);
 
-      // Ground
       ctx.fillStyle = '#1E293B';
       ctx.fillRect(0, height - 64, width, 64);
 
-      // Meteors
       meteors.forEach((m) => {
         ctx.fillStyle = '#F97316';
         ctx.beginPath();
@@ -383,7 +478,6 @@ export function createMeteorDodgeEngine(): Game2DEngine {
         ctx.fill();
       });
 
-      // Runners
       runners.forEach((r) => {
         if (!r.alive) return;
         const ry = height - 76;
@@ -402,7 +496,7 @@ export function createMeteorDodgeEngine(): Game2DEngine {
 }
 
 // ============================================================================
-// GAME 14: Băng Trôi Nam Cực (Ice Floe Survival)
+// GAME 14: Băng Trôi Nam Cực (Ice Floe Survival + Sudden Crack Twist)
 // ============================================================================
 export function createIceFloeEngine(): Game2DEngine {
   interface IceTile {
@@ -412,23 +506,29 @@ export function createIceFloeEngine(): Game2DEngine {
     color: string;
     intact: boolean;
     isWinner: boolean;
+    isDecoy: boolean;
     crackAt: number;
   }
 
   let tiles: IceTile[] = [];
   let winnerName = '';
+  let decoyName: string | null = null;
   let finished = false;
+  let twistSoundPlayed = false;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex, width, height) {
+    init(students, fairWinnerIndex, width, height, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 12);
       winnerName = contenders[winnerIdxInContenders];
+      const decoyIdx = pickDecoyIndex(contenders.length, winnerIdxInContenders, twistEnabled);
+      decoyName = decoyIdx !== null ? contenders[decoyIdx] : null;
       finished = false;
+      twistSoundPlayed = false;
 
-      const losers = contenders
+      const others = contenders
         .map((_, i) => i)
-        .filter((i) => i !== winnerIdxInContenders)
+        .filter((i) => i !== winnerIdxInContenders && i !== decoyIdx)
         .sort(() => Math.random() - 0.5);
 
       const cols = Math.min(4, contenders.length);
@@ -439,23 +539,32 @@ export function createIceFloeEngine(): Game2DEngine {
       tiles = contenders.map((name, i) => {
         const col = i % cols;
         const row = Math.floor(i / cols);
-        const order = losers.indexOf(i);
+        const isWinner = i === winnerIdxInContenders;
+        const isDecoy = decoyIdx !== null && i === decoyIdx;
+        let crackAt = 999;
+        if (isDecoy) {
+          crackAt = duration - 0.6;
+        } else if (!isWinner) {
+          const order = others.indexOf(i);
+          crackAt = 1.2 + ((order + 1) / Math.max(1, others.length)) * (duration - 3.8);
+        }
         return {
           name,
           x: 50 + (col + 0.5) * cellW,
           y: 45 + (row + 0.5) * cellH,
           color: ARENA_PALETTE[i % ARENA_PALETTE.length],
           intact: true,
-          isWinner: i === winnerIdxInContenders,
-          crackAt:
-            i === winnerIdxInContenders
-              ? 999
-              : 1.2 + ((order + 1) / Math.max(1, losers.length)) * (duration - 1.5),
+          isWinner,
+          isDecoy,
+          crackAt,
         };
       });
     },
 
     update(_dt, elapsed, _w, _h, soundEnabled): CanvasEngineState {
+      const t = Math.min(1, elapsed / duration);
+      const isTwistWindow = decoyName !== null && elapsed >= duration - 1.3 && !finished;
+
       tiles.forEach((tile) => {
         if (tile.intact && !tile.isWinner && elapsed >= tile.crackAt) {
           tile.intact = false;
@@ -463,17 +572,32 @@ export function createIceFloeEngine(): Game2DEngine {
         }
       });
 
-      const intactCount = tiles.filter((t) => t.intact).length;
-      if (intactCount <= 1 && !finished) {
+      if (isTwistWindow && !twistSoundPlayed) {
+        twistSoundPlayed = true;
+        playBoing(soundEnabled);
+      }
+
+      const intactCount = tiles.filter((tile) => tile.intact).length;
+      if (intactCount <= 1 && t >= 0.96 && !finished) {
         finished = true;
       }
 
+      const apparent = decoyName && elapsed >= 11.4 && elapsed < duration - 1.3 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `Tảng băng duy nhất còn vững vàng: ${winnerName}`
-          : 'Các tảng băng đang nứt vỡ dần từng mảng!',
+          ? decoyName
+            ? `NỨT BĂNG BẤT NGỜ! Tảng băng còn vững là: ${winnerName}`
+            : `Tảng băng duy nhất còn vững vàng: ${winnerName}`
+          : isTwistWindow
+            ? `RẮC!! Tảng băng của ${decoyName} vừa nứt đôi bất thình lình!!`
+            : apparent
+              ? `Tảng băng của ${winnerName} đang rung lắc — ${apparent} sắp thắng?!`
+              : 'Các tảng băng đang nứt vỡ dần từng mảng!',
         remainingText: `Tảng băng còn nguyên: ${intactCount}/${tiles.length}`,
         winner: finished ? winnerName : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
@@ -481,9 +605,8 @@ export function createIceFloeEngine(): Game2DEngine {
       ctx.fillStyle = '#0369A1';
       ctx.fillRect(0, 0, width, height);
 
-      tiles.forEach((tile, i) => {
+      tiles.forEach((tile) => {
         if (!tile.intact) {
-          // Water ripple where ice sank
           ctx.strokeStyle = 'rgba(255,255,255,0.28)';
           ctx.lineWidth = 2;
           ctx.beginPath();
@@ -492,19 +615,22 @@ export function createIceFloeEngine(): Game2DEngine {
           return;
         }
 
-        const warnShake = !tile.isWinner && tile.crackAt - elapsed < 0.7 ? Math.sin(elapsed * 45) * 3 : 0;
+        // Fake-shake winner's tile during 11.2-13.5s when decoy is active!
+        const fakeWarn = decoyName !== null && tile.isWinner && elapsed >= 11.2 && elapsed < duration - 1.3;
+        const warnShake =
+          fakeWarn || (!tile.isWinner && tile.crackAt - elapsed < 0.7)
+            ? Math.sin(elapsed * 45) * 3.5
+            : 0;
         ctx.save();
         ctx.translate(tile.x + warnShake, tile.y);
 
-        // Ice hexagon/slab
         roundRectPath(ctx, -56, -28, 112, 56, 12);
-        ctx.fillStyle = tile.isWinner && finished ? '#FEF08A' : '#E0F2FE';
+        ctx.fillStyle = tile.isWinner && finished ? '#FEF08A' : fakeWarn ? '#FEE2E2' : '#E0F2FE';
         ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
+        ctx.strokeStyle = fakeWarn ? '#EF4444' : '#FFFFFF';
         ctx.lineWidth = 2.5;
         ctx.stroke();
 
-        // Cute penguin badge
         ctx.beginPath();
         ctx.arc(0, -10, 9, 0, Math.PI * 2);
         ctx.fillStyle = tile.color;
@@ -512,14 +638,13 @@ export function createIceFloeEngine(): Game2DEngine {
 
         ctx.restore();
         drawNamePill(ctx, tile.name, tile.x + warnShake, tile.y + 12, 'rgba(255,255,255,0.95)', '#0F172A', 10.5);
-        void i;
       });
     },
   };
 }
 
 // ============================================================================
-// GAME 15: Đấu Trường Đẩy Vòng Sumo (Elastic Bumper Arena)
+// GAME 15: Đấu Trường Đẩy Vòng Sumo (Elastic Bumper Arena + Ring-Edge Twist)
 // ============================================================================
 export function createSumoRingEngine(): Game2DEngine {
   interface Fighter {
@@ -531,32 +656,46 @@ export function createSumoRingEngine(): Game2DEngine {
     color: string;
     alive: boolean;
     isWinner: boolean;
+    isDecoy: boolean;
     knockOutAt: number;
   }
 
   let fighters: Fighter[] = [];
   let winnerName = '';
+  let decoyName: string | null = null;
   let finished = false;
+  let twistSoundPlayed = false;
   let lastBump = 0;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex, width, height) {
+    init(students, fairWinnerIndex, width, height, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 10);
       winnerName = contenders[winnerIdxInContenders];
+      const decoyIdx = pickDecoyIndex(contenders.length, winnerIdxInContenders, twistEnabled);
+      decoyName = decoyIdx !== null ? contenders[decoyIdx] : null;
       finished = false;
+      twistSoundPlayed = false;
       lastBump = 0;
 
       const cx = width / 2;
       const cy = height / 2;
-      const losers = contenders
+      const others = contenders
         .map((_, i) => i)
-        .filter((i) => i !== winnerIdxInContenders)
+        .filter((i) => i !== winnerIdxInContenders && i !== decoyIdx)
         .sort(() => Math.random() - 0.5);
 
       fighters = contenders.map((name, i) => {
         const angle = (i / contenders.length) * Math.PI * 2;
-        const order = losers.indexOf(i);
+        const isWinner = i === winnerIdxInContenders;
+        const isDecoy = decoyIdx !== null && i === decoyIdx;
+        let koAt = 999;
+        if (isDecoy) {
+          koAt = duration - 0.85;
+        } else if (!isWinner) {
+          const order = others.indexOf(i);
+          koAt = 1.5 + ((order + 1) / Math.max(1, others.length)) * (duration - 4.2);
+        }
         return {
           name,
           x: cx + Math.cos(angle) * 85,
@@ -565,11 +704,9 @@ export function createSumoRingEngine(): Game2DEngine {
           vy: (Math.random() - 0.5) * 140,
           color: ARENA_PALETTE[i % ARENA_PALETTE.length],
           alive: true,
-          isWinner: i === winnerIdxInContenders,
-          knockOutAt:
-            i === winnerIdxInContenders
-              ? 999
-              : 1.5 + ((order + 1) / Math.max(1, losers.length)) * (duration - 1.9),
+          isWinner,
+          isDecoy,
+          knockOutAt: koAt,
         };
       });
     },
@@ -578,15 +715,16 @@ export function createSumoRingEngine(): Game2DEngine {
       const cx = width / 2;
       const cy = height / 2;
       const ringR = Math.min(width, height) * 0.4;
+      const t = Math.min(1, elapsed / duration);
+      const isTwistWindow = decoyName !== null && elapsed >= duration - 1.3 && !finished;
 
       fighters.forEach((f) => {
         if (!f.alive) return;
 
         if (!f.isWinner && elapsed >= f.knockOutAt) {
-          // Fly out of ring!
           const angle = Math.atan2(f.y - cy, f.x - cx);
-          f.vx = Math.cos(angle) * 320;
-          f.vy = Math.sin(angle) * 320;
+          f.vx = Math.cos(angle) * 340;
+          f.vy = Math.sin(angle) * 340;
           f.x += f.vx * dt;
           f.y += f.vy * dt;
           if (Math.hypot(f.x - cx, f.y - cy) > ringR + 25) {
@@ -596,7 +734,22 @@ export function createSumoRingEngine(): Game2DEngine {
           return;
         }
 
-        // Pull gently toward center so fights stay lively
+        // During 11.2-13.6s, decoy dominates center while winner gets shoved near edge!
+        if (decoyName !== null && elapsed >= 11.2 && elapsed < duration - 1.3) {
+          if (f.isDecoy) {
+            f.x += (cx - f.x) * Math.min(1, dt * 4);
+            f.y += (cy - f.y) * Math.min(1, dt * 4);
+            return;
+          }
+          if (f.isWinner) {
+            const edgeX = cx + ringR * 0.72;
+            const edgeY = cy;
+            f.x += (edgeX - f.x) * Math.min(1, dt * 3);
+            f.y += (edgeY - f.y) * Math.min(1, dt * 3);
+            return;
+          }
+        }
+
         f.vx += (cx - f.x) * 1.4 * dt + (Math.random() - 0.5) * 180 * dt;
         f.vy += (cy - f.y) * 1.4 * dt + (Math.random() - 0.5) * 180 * dt;
         f.x += f.vx * dt;
@@ -613,7 +766,6 @@ export function createSumoRingEngine(): Game2DEngine {
         }
       });
 
-      // Elastic pair collisions
       for (let i = 0; i < fighters.length; i++) {
         for (let j = i + 1; j < fighters.length; j++) {
           const a = fighters[i];
@@ -644,17 +796,32 @@ export function createSumoRingEngine(): Game2DEngine {
         }
       }
 
+      if (isTwistWindow && !twistSoundPlayed) {
+        twistSoundPlayed = true;
+        playWhoosh(soundEnabled);
+      }
+
       const alive = fighters.filter((f) => f.alive);
-      if (alive.length <= 1 && !finished) {
+      if (alive.length <= 1 && t >= 0.96 && !finished) {
         finished = true;
       }
 
+      const apparent = decoyName && elapsed >= 11.2 && elapsed < duration - 1.3 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `Nhà vô địch võ đài: ${winnerName}`
-          : 'Các đấu sĩ đang va chạm quyết liệt trong vòng tròn!',
+          ? decoyName
+            ? `PHẢN ĐÒN KINH ĐIỂN! Nhà vô địch võ đài: ${winnerName}`
+            : `Nhà vô địch võ đài: ${winnerName}`
+          : isTwistWindow
+            ? `Ối!! ${winnerName} né đòn đẩy văng ${decoyName} ra ngoài vòng tròn!!`
+            : apparent
+              ? `${apparent} ép ${winnerName} ra sát mép võ đài rồi!!`
+              : 'Các đấu sĩ đang va chạm quyết liệt trong vòng tròn!',
         remainingText: `Còn trên võ đài: ${alive.length}/${fighters.length}`,
         winner: finished ? winnerName : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
@@ -666,7 +833,6 @@ export function createSumoRingEngine(): Game2DEngine {
       const cy = height / 2;
       const ringR = Math.min(width, height) * 0.4;
 
-      // Dohyo Ring
       ctx.beginPath();
       ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
       ctx.fillStyle = '#FEF3C7';

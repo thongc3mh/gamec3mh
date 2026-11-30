@@ -1,15 +1,16 @@
 import { CanvasEngineState, Game2DEngine } from '../types/picker';
-import { playBounce, playPop, playTick } from '../utils/sound';
+import { playBoing, playBounce, playPop, playTick, playWhoosh } from '../utils/sound';
 import {
   ARENA_PALETTE,
   drawNamePill,
+  pickDecoyIndex,
   roundRectPath,
   selectContenders,
   shortDisplayName,
 } from './canvasHelpers';
 
 // ============================================================================
-// GAME 16: Mở Rương Kho Báu Hải Tặc (Pirate Treasure Chests)
+// GAME 16: Mở Rương Kho Báu Hải Tặc (Pirate Treasure Chests + Fake Chest Twist)
 // ============================================================================
 export function createTreasureChestsEngine(): Game2DEngine {
   interface Chest {
@@ -19,23 +20,29 @@ export function createTreasureChestsEngine(): Game2DEngine {
     color: string;
     opened: boolean;
     isWinner: boolean;
+    isDecoy: boolean;
     openAt: number;
   }
 
   let chests: Chest[] = [];
   let winnerName = '';
+  let decoyName: string | null = null;
   let finished = false;
+  let twistSoundPlayed = false;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex, width, height) {
+    init(students, fairWinnerIndex, width, height, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 10);
       winnerName = contenders[winnerIdxInContenders];
+      const decoyIdx = pickDecoyIndex(contenders.length, winnerIdxInContenders, twistEnabled);
+      decoyName = decoyIdx !== null ? contenders[decoyIdx] : null;
       finished = false;
+      twistSoundPlayed = false;
 
-      const losers = contenders
+      const others = contenders
         .map((_, i) => i)
-        .filter((i) => i !== winnerIdxInContenders)
+        .filter((i) => i !== winnerIdxInContenders && i !== decoyIdx)
         .sort(() => Math.random() - 0.5);
 
       const cols = Math.min(5, contenders.length);
@@ -46,23 +53,31 @@ export function createTreasureChestsEngine(): Game2DEngine {
       chests = contenders.map((name, i) => {
         const col = i % cols;
         const row = Math.floor(i / cols);
-        const order = losers.indexOf(i);
+        const isWinner = i === winnerIdxInContenders;
+        const isDecoy = decoyIdx !== null && i === decoyIdx;
+        let openAt = duration - 0.25;
+        if (isDecoy) {
+          openAt = duration - 1.45;
+        } else if (!isWinner) {
+          const order = others.indexOf(i);
+          openAt = 1.0 + ((order + 1) / Math.max(1, others.length)) * (duration - 3.6);
+        }
         return {
           name,
           x: 45 + (col + 0.5) * cellW,
           y: 44 + (row + 0.5) * cellH,
           color: ARENA_PALETTE[i % ARENA_PALETTE.length],
           opened: false,
-          isWinner: i === winnerIdxInContenders,
-          openAt:
-            i === winnerIdxInContenders
-              ? duration - 0.2
-              : 1.0 + ((order + 1) / Math.max(1, losers.length)) * (duration - 1.6),
+          isWinner,
+          isDecoy,
+          openAt,
         };
       });
     },
 
     update(_dt, elapsed, _w, _h, soundEnabled): CanvasEngineState {
+      const isTwistWindow = decoyName !== null && elapsed >= duration - 1.45 && !finished;
+
       chests.forEach((c) => {
         if (!c.opened && elapsed >= c.openAt) {
           c.opened = true;
@@ -74,20 +89,35 @@ export function createTreasureChestsEngine(): Game2DEngine {
         }
       });
 
+      if (isTwistWindow && !twistSoundPlayed) {
+        twistSoundPlayed = true;
+        playBoing(soundEnabled);
+      }
+
       const winChest = chests.find((c) => c.isWinner);
       if (winChest?.opened && !finished) {
         finished = true;
       }
 
       const unopened = chests.filter((c) => !c.opened).length;
+      const apparent = decoyName && elapsed >= 11.4 && elapsed < duration - 1.45 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `Rương kho báu vàng thuộc về: ${winnerName}`
-          : unopened <= 2
-            ? 'Chỉ còn vài chiếc rương cuối — Rương nào chứa vàng?'
-            : 'Đang mở khóa từng chiếc rương kho báu...',
+          ? decoyName
+            ? `CÚ LỪA HẢI TẶC! Kho báu vàng nằm ở rương: ${winnerName}`
+            : `Rương kho báu vàng thuộc về: ${winnerName}`
+          : isTwistWindow
+            ? `ỐI GIỜI ƠI! Rương của ${decoyName} chỉ có mạng nhện — Rương vàng là ${winnerName}!!`
+            : apparent
+              ? `Rương của ${apparent} đang phát sáng bần bật... Mở ra xem?!`
+              : unopened <= 2
+                ? 'Chỉ còn vài chiếc rương cuối — Rương nào chứa vàng?'
+                : 'Đang mở khóa từng chiếc rương kho báu...',
         remainingText: `Rương chưa mở: ${unopened}/${chests.length}`,
         winner: finished ? winnerName : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
@@ -96,20 +126,19 @@ export function createTreasureChestsEngine(): Game2DEngine {
       ctx.fillRect(0, 0, width, height);
 
       chests.forEach((c) => {
-        const shake = !c.opened && c.openAt - elapsed < 0.6 ? Math.sin(elapsed * 42) * 3 : 0;
+        const fakeGlow = decoyName !== null && c.isDecoy && !c.opened && elapsed >= 11.4;
+        const shake = !c.opened && (c.openAt - elapsed < 0.7 || fakeGlow) ? Math.sin(elapsed * 42) * 3 : 0;
         ctx.save();
         ctx.translate(c.x + shake, c.y);
 
         if (!c.opened) {
-          // Closed pirate chest
           roundRectPath(ctx, -28, -18, 56, 36, 6);
-          ctx.fillStyle = '#92400E';
+          ctx.fillStyle = fakeGlow ? '#B45309' : '#92400E';
           ctx.fill();
-          ctx.fillStyle = '#F59E0B';
+          ctx.fillStyle = fakeGlow ? '#FEF08A' : '#F59E0B';
           ctx.fillRect(-28, -4, 56, 6);
           ctx.fillRect(-5, -8, 10, 14);
         } else if (c.isWinner) {
-          // Golden treasure burst!
           roundRectPath(ctx, -30, -14, 60, 32, 6);
           ctx.fillStyle = '#F59E0B';
           ctx.fill();
@@ -120,7 +149,6 @@ export function createTreasureChestsEngine(): Game2DEngine {
           ctx.arc(11, -17, 7, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          // Empty opened chest
           roundRectPath(ctx, -24, -10, 48, 24, 5);
           ctx.fillStyle = '#CBD5E1';
           ctx.fill();
@@ -132,10 +160,10 @@ export function createTreasureChestsEngine(): Game2DEngine {
           c.name,
           c.x + shake,
           c.y + 32,
-          c.opened && c.isWinner ? '#FEF3C7' : c.opened ? '#F1F5F9' : '#FFFFFF',
+          c.opened && c.isWinner ? '#FEF3C7' : fakeGlow ? '#FEF3C7' : c.opened ? '#F1F5F9' : '#FFFFFF',
           c.opened && !c.isWinner ? '#94A3B8' : '#0F172A',
           10.5,
-          c.opened && c.isWinner ? '#D97706' : undefined
+          c.opened && c.isWinner ? '#D97706' : fakeGlow ? '#F59E0B' : undefined
         );
       });
     },
@@ -143,61 +171,115 @@ export function createTreasureChestsEngine(): Game2DEngine {
 }
 
 // ============================================================================
-// GAME 17: Bắn Cung Hồng Tâm (Spinning Archery Target)
+// GAME 17: Bắn Cung Hồng Tâm (Spinning Archery Target + Late Drift Twist)
 // ============================================================================
 export function createArcheryEngine(): Game2DEngine {
   let sectors: string[] = [];
   let winnerIdx = 0;
+  let decoyIdx: number | null = null;
   let boardAngle = 0;
-  let arrowProgress = 0; // 0 = bow drawn, 1 = hit board
+  let arrowProgress = 0;
+  let decoyHitAngle = 0;
   let targetHitAngle = 0;
   let finished = false;
+  let twistSoundPlayed = false;
   let lastTick = 0;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex) {
+    init(students, fairWinnerIndex, _w, _h, twistEnabled = true) {
       sectors = [...students];
       winnerIdx = fairWinnerIndex;
+      decoyIdx = pickDecoyIndex(sectors.length, winnerIdx, twistEnabled);
       boardAngle = 0;
       arrowProgress = 0;
       finished = false;
+      twistSoundPlayed = false;
       lastTick = 0;
 
       const arc = (Math.PI * 2) / sectors.length;
-      const finalBoardAngle = Math.PI * 2 * 12 - (winnerIdx + 0.5) * arc;
-      targetHitAngle = finalBoardAngle;
+      targetHitAngle = Math.PI * 2 * 11 - (winnerIdx + 0.5) * arc;
+      if (decoyIdx !== null) {
+        let cand = Math.PI * 2 * 11 - (decoyIdx + 0.5) * arc;
+        while (cand > targetHitAngle - arc * 0.7) cand -= Math.PI * 2;
+        while (cand < targetHitAngle - Math.PI * 1.9) cand += Math.PI * 2;
+        decoyHitAngle = cand;
+      } else {
+        decoyHitAngle = targetHitAngle;
+      }
     },
 
     update(_dt, elapsed, _w, _h, soundEnabled): CanvasEngineState {
-      const impactTime = 14.5;
-      const t = Math.min(1, elapsed / impactTime);
-      const ease = 1 - Math.pow(1 - t, 3);
-      boardAngle = targetHitAngle * ease;
+      const hitAt = 12.2;
+      const isTwistWindow = decoyIdx !== null && elapsed >= 13.0 && elapsed < duration;
 
-      if (elapsed < 12.2) {
-        if (elapsed - lastTick > 0.3) {
-          lastTick = elapsed;
-          playTick(soundEnabled, 520);
+      if (decoyIdx !== null) {
+        if (elapsed < hitAt) {
+          const t = elapsed / hitAt;
+          boardAngle = decoyHitAngle * (1 - Math.pow(1 - t, 3));
+          arrowProgress = elapsed > 10.6 ? (elapsed - 10.6) / (hitAt - 10.6) : 0;
+          if (elapsed - lastTick > 0.3) {
+            lastTick = elapsed;
+            playTick(soundEnabled, 520);
+          }
+        } else if (elapsed < 13.0) {
+          boardAngle = decoyHitAngle;
+          arrowProgress = 1;
+        } else if (elapsed < duration) {
+          if (!twistSoundPlayed) {
+            twistSoundPlayed = true;
+            playBoing(soundEnabled);
+          }
+          const k = (elapsed - 13.0) / (duration - 13.0);
+          boardAngle = decoyHitAngle + (targetHitAngle - decoyHitAngle) * (k * k * (3 - 2 * k));
+          arrowProgress = 1;
+        } else {
+          boardAngle = targetHitAngle;
+          arrowProgress = 1;
+          if (!finished) {
+            finished = true;
+            playBounce(soundEnabled, 820);
+          }
         }
-      } else if (elapsed < impactTime) {
-        arrowProgress = (elapsed - 12.2) / (impactTime - 12.2);
       } else {
-        arrowProgress = 1;
-        if (!finished) {
-          finished = true;
-          playBounce(soundEnabled, 820);
+        const impactTime = 14.5;
+        const t = Math.min(1, elapsed / impactTime);
+        boardAngle = targetHitAngle * (1 - Math.pow(1 - t, 3));
+        if (elapsed < 12.2) {
+          if (elapsed - lastTick > 0.3) {
+            lastTick = elapsed;
+            playTick(soundEnabled, 520);
+          }
+        } else if (elapsed < impactTime) {
+          arrowProgress = (elapsed - 12.2) / (impactTime - 12.2);
+        } else {
+          arrowProgress = 1;
+          if (!finished) {
+            finished = true;
+            playBounce(soundEnabled, 820);
+          }
         }
       }
 
+      const decoyName = decoyIdx !== null ? sectors[decoyIdx] : undefined;
+      const apparent = decoyName && elapsed >= hitAt && elapsed < 13.0 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `Mũi tên cắm trúng hồng tâm: ${sectors[winnerIdx]}`
-          : elapsed < 12.2
-            ? 'Cung thủ đang kéo dây cung ngắm vào tấm bia xoay...'
-            : 'Mũi tên đang bay thẳng tới hồng tâm!',
+          ? decoyName
+            ? `BIA TRƯỢT PHÚT CHÓT! Mũi tên cắm ô: ${sectors[winnerIdx]}`
+            : `Mũi tên cắm trúng hồng tâm: ${sectors[winnerIdx]}`
+          : isTwistWindow
+            ? `BIA XOAY THÊM MỘT NẤC!! Mũi tên trượt khỏi ${decoyName} sang ${sectors[winnerIdx]}!!`
+            : apparent
+              ? `Mũi tên găm thẳng vào ô ${apparent} rồi?!`
+              : elapsed < 12.2
+                ? 'Cung thủ đang kéo dây cung ngắm vào tấm bia xoay...'
+                : 'Mũi tên đang bay thẳng tới hồng tâm!',
         remainingText: `Số ô trên bia: ${sectors.length}`,
         winner: finished ? sectors[winnerIdx] : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
@@ -210,7 +292,6 @@ export function createArcheryEngine(): Game2DEngine {
       const r = Math.min(width, height) * 0.36;
       const arc = (Math.PI * 2) / sectors.length;
 
-      // Spinning board
       sectors.forEach((name, i) => {
         const a0 = boardAngle + i * arc;
         const a1 = a0 + arc;
@@ -235,7 +316,6 @@ export function createArcheryEngine(): Game2DEngine {
         ctx.restore();
       });
 
-      // Bow on left
       const bowX = Math.max(60, width * 0.14);
       ctx.strokeStyle = '#78350F';
       ctx.lineWidth = 5;
@@ -243,7 +323,6 @@ export function createArcheryEngine(): Game2DEngine {
       ctx.arc(bowX, boardY, 44, -Math.PI * 0.42, Math.PI * 0.42);
       ctx.stroke();
 
-      // Arrow flying horizontally into winner slice on right
       const hitX = boardX + r * 0.55;
       const arrowX = bowX + arrowProgress * (hitX - bowX);
       const arrowY = boardY - Math.sin(arrowProgress * Math.PI) * 32;
@@ -262,14 +341,12 @@ export function createArcheryEngine(): Game2DEngine {
       ctx.lineTo(arrowX - 4, arrowY + 5);
       ctx.closePath();
       ctx.fill();
-
-      void duration;
     },
   };
 }
 
 // ============================================================================
-// GAME 18: Ếch Nhảy Lá Sen (Frog Hopping Lily Pads)
+// GAME 18: Ếch Nhảy Lá Sen (Frog Hopping Lily Pads + Sneaky Final Hop Twist)
 // ============================================================================
 export function createFrogLilypadEngine(): Game2DEngine {
   interface Pad {
@@ -281,19 +358,23 @@ export function createFrogLilypadEngine(): Game2DEngine {
 
   let pads: Pad[] = [];
   let winnerIdx = 0;
+  let decoyIdx: number | null = null;
   let hopSequence: number[] = [];
   let frogX = 0;
   let frogY = 0;
   let hopScale = 1;
   let finished = false;
+  let twistSoundPlayed = false;
   let lastHopIdx = -1;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex, width, height) {
+    init(students, fairWinnerIndex, width, height, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 10);
       winnerIdx = winnerIdxInContenders;
+      decoyIdx = pickDecoyIndex(contenders.length, winnerIdx, twistEnabled);
       finished = false;
+      twistSoundPlayed = false;
       lastHopIdx = -1;
 
       const cols = Math.min(5, contenders.length);
@@ -308,10 +389,12 @@ export function createFrogLilypadEngine(): Game2DEngine {
         isWinner: i === winnerIdxInContenders,
       }));
 
-      // Build suspenseful 22-hop sequence ending on winnerIdx
       hopSequence = [];
-      for (let h = 0; h < 21; h++) {
+      for (let h = 0; h < 20; h++) {
         hopSequence.push(Math.floor(Math.random() * pads.length));
+      }
+      if (decoyIdx !== null) {
+        hopSequence.push(decoyIdx);
       }
       hopSequence.push(winnerIdx);
 
@@ -321,36 +404,80 @@ export function createFrogLilypadEngine(): Game2DEngine {
 
     update(_dt, elapsed, _w, _h, soundEnabled): CanvasEngineState {
       const totalHops = hopSequence.length - 1;
-      const t = Math.min(1, elapsed / duration);
-      // Ease out hop timing so last 2 hops are suspensefully slow!
-      const easedT = 1 - Math.pow(1 - t, 1.5);
-      const floatHop = easedT * totalHops;
-      const currentStep = Math.min(totalHops - 1, Math.floor(floatHop));
-      const frac = floatHop - currentStep;
+      const isTwistWindow = decoyIdx !== null && elapsed >= 13.3 && elapsed < duration;
 
-      const fromPad = pads[hopSequence[currentStep]];
-      const toPad = pads[hopSequence[currentStep + 1]];
-
-      frogX = fromPad.x + (toPad.x - fromPad.x) * frac;
-      frogY = fromPad.y + (toPad.y - fromPad.y) * frac - Math.sin(frac * Math.PI) * 34;
-      hopScale = 1 + Math.sin(frac * Math.PI) * 0.35;
-
-      if (currentStep !== lastHopIdx) {
-        lastHopIdx = currentStep;
-        playBounce(soundEnabled, 420 + currentStep * 28);
+      if (decoyIdx !== null) {
+        if (elapsed < 12.0) {
+          const t = elapsed / 12.0;
+          const floatHop = t * (totalHops - 1);
+          const step = Math.min(totalHops - 2, Math.floor(floatHop));
+          const frac = floatHop - step;
+          const fromPad = pads[hopSequence[step]];
+          const toPad = pads[hopSequence[step + 1]];
+          frogX = fromPad.x + (toPad.x - fromPad.x) * frac;
+          frogY = fromPad.y + (toPad.y - fromPad.y) * frac - Math.sin(frac * Math.PI) * 32;
+          hopScale = 1 + Math.sin(frac * Math.PI) * 0.35;
+          if (step !== lastHopIdx) {
+            lastHopIdx = step;
+            playBounce(soundEnabled, 420 + step * 24);
+          }
+        } else if (elapsed < 13.3) {
+          // Pause sitting on decoy's pad!
+          frogX = pads[decoyIdx].x;
+          frogY = pads[decoyIdx].y;
+          hopScale = 1 + Math.sin(elapsed * 8) * 0.05;
+        } else if (elapsed < duration) {
+          if (!twistSoundPlayed) {
+            twistSoundPlayed = true;
+            playBoing(soundEnabled);
+          }
+          const frac = (elapsed - 13.3) / (duration - 13.3);
+          const fromPad = pads[decoyIdx];
+          const toPad = pads[winnerIdx];
+          frogX = fromPad.x + (toPad.x - fromPad.x) * frac;
+          frogY = fromPad.y + (toPad.y - fromPad.y) * frac - Math.sin(frac * Math.PI) * 52;
+          hopScale = 1 + Math.sin(frac * Math.PI) * 0.45;
+        } else {
+          frogX = pads[winnerIdx].x;
+          frogY = pads[winnerIdx].y;
+          hopScale = 1;
+          if (!finished) finished = true;
+        }
+      } else {
+        const t = Math.min(1, elapsed / duration);
+        const easedT = 1 - Math.pow(1 - t, 1.5);
+        const floatHop = easedT * totalHops;
+        const currentStep = Math.min(totalHops - 1, Math.floor(floatHop));
+        const frac = floatHop - currentStep;
+        const fromPad = pads[hopSequence[currentStep]];
+        const toPad = pads[hopSequence[currentStep + 1]];
+        frogX = fromPad.x + (toPad.x - fromPad.x) * frac;
+        frogY = fromPad.y + (toPad.y - fromPad.y) * frac - Math.sin(frac * Math.PI) * 34;
+        hopScale = 1 + Math.sin(frac * Math.PI) * 0.35;
+        if (currentStep !== lastHopIdx) {
+          lastHopIdx = currentStep;
+          playBounce(soundEnabled, 420 + currentStep * 28);
+        }
+        if (t >= 1 && !finished) finished = true;
       }
 
-      if (t >= 1 && !finished) {
-        finished = true;
-      }
+      const decoyName = decoyIdx !== null ? pads[decoyIdx]?.name : undefined;
+      const apparent = decoyName && elapsed >= 12.0 && elapsed < 13.3 ? decoyName : undefined;
 
-      const activeName = pads[hopSequence[Math.min(hopSequence.length - 1, Math.round(floatHop))]]?.name ?? '';
       return {
         statusText: finished
-          ? `Chú ếch đậu trên bông sen của: ${pads[winnerIdx].name}`
-          : 'Chú ếch đang nhảy qua từng chiếc lá sen...',
-        remainingText: `Đang nhắm tới: ${activeName}`,
+          ? decoyName
+            ? `CÚ NHẢY LÉN PHÚT CHÓT! Ếch chọn: ${pads[winnerIdx].name}`
+            : `Chú ếch đậu trên bông sen của: ${pads[winnerIdx].name}`
+          : isTwistWindow
+            ? `ẾCH BẺ LÁI!! Đậu sang lá của ${decoyName} xong nhảy phốc sang ${pads[winnerIdx].name}!!`
+            : apparent
+              ? `Chú ếch ngồi im trên lá của ${apparent} rồi... Hết giờ chưa?!`
+              : 'Chú ếch đang nhảy qua từng chiếc lá sen...',
+        remainingText: `Vị trí hiện tại: ${apparent ?? pads[winnerIdx].name}`,
         winner: finished ? pads[winnerIdx].name : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
@@ -381,7 +508,6 @@ export function createFrogLilypadEngine(): Game2DEngine {
         );
       });
 
-      // Cute frog
       ctx.save();
       ctx.translate(frogX, frogY);
       ctx.scale(hopScale, hopScale);
@@ -405,7 +531,7 @@ export function createFrogLilypadEngine(): Game2DEngine {
 }
 
 // ============================================================================
-// GAME 19: Bóng Bay Lên Trời (Sky Balloon Pop)
+// GAME 19: Bóng Bay Lên Trời (Sky Balloon Pop + Decoy Altitude Fake-Out Twist)
 // ============================================================================
 export function createBalloonPopEngine(): Game2DEngine {
   interface Balloon {
@@ -415,50 +541,70 @@ export function createBalloonPopEngine(): Game2DEngine {
     color: string;
     popped: boolean;
     isWinner: boolean;
+    isDecoy: boolean;
     popAt: number;
     swayOffset: number;
   }
 
   let balloons: Balloon[] = [];
   let winnerName = '';
+  let decoyName: string | null = null;
   let finished = false;
+  let twistSoundPlayed = false;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex, width, height) {
+    init(students, fairWinnerIndex, width, height, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 10);
       winnerName = contenders[winnerIdxInContenders];
+      const decoyIdx = pickDecoyIndex(contenders.length, winnerIdxInContenders, twistEnabled);
+      decoyName = decoyIdx !== null ? contenders[decoyIdx] : null;
       finished = false;
+      twistSoundPlayed = false;
 
-      const losers = contenders
+      const others = contenders
         .map((_, i) => i)
-        .filter((i) => i !== winnerIdxInContenders)
+        .filter((i) => i !== winnerIdxInContenders && i !== decoyIdx)
         .sort(() => Math.random() - 0.5);
 
       const spacing = (width - 120) / Math.max(1, contenders.length - 1);
       balloons = contenders.map((name, i) => {
-        const order = losers.indexOf(i);
+        const isWinner = i === winnerIdxInContenders;
+        const isDecoy = decoyIdx !== null && i === decoyIdx;
+        let popAt = 999;
+        if (isDecoy) {
+          popAt = duration - 0.65;
+        } else if (!isWinner) {
+          const order = others.indexOf(i);
+          popAt = 1.2 + ((order + 1) / Math.max(1, others.length)) * (duration - 3.9);
+        }
         return {
           name,
           x: contenders.length === 1 ? width / 2 : 60 + i * spacing,
           y: height - 90 - (i % 2) * 35,
           color: ARENA_PALETTE[i % ARENA_PALETTE.length],
           popped: false,
-          isWinner: i === winnerIdxInContenders,
-          popAt:
-            i === winnerIdxInContenders
-              ? 999
-              : 1.2 + ((order + 1) / Math.max(1, losers.length)) * (duration - 1.6),
+          isWinner,
+          isDecoy,
+          popAt,
           swayOffset: Math.random() * Math.PI * 2,
         };
       });
     },
 
     update(dt, elapsed, _w, height, soundEnabled): CanvasEngineState {
+      const t = Math.min(1, elapsed / duration);
+      const isTwistWindow = decoyName !== null && elapsed >= duration - 1.3 && !finished;
+
       balloons.forEach((b) => {
         if (!b.popped) {
-          const targetY = b.isWinner ? height * 0.34 : height * 0.42;
-          b.y += (targetY - b.y) * Math.min(1, dt * 0.65);
+          const targetY =
+            decoyName !== null && elapsed < duration - 1.0 && b.isDecoy
+              ? height * 0.25
+              : b.isWinner
+                ? height * 0.34
+                : height * 0.44;
+          b.y += (targetY - b.y) * Math.min(1, dt * 0.85);
           if (!b.isWinner && elapsed >= b.popAt) {
             b.popped = true;
             playPop(soundEnabled);
@@ -466,17 +612,32 @@ export function createBalloonPopEngine(): Game2DEngine {
         }
       });
 
+      if (isTwistWindow && !twistSoundPlayed) {
+        twistSoundPlayed = true;
+        playWhoosh(soundEnabled);
+      }
+
       const remaining = balloons.filter((b) => !b.popped);
-      if (remaining.length <= 1 && !finished) {
+      if (remaining.length <= 1 && t >= 0.96 && !finished) {
         finished = true;
       }
 
+      const apparent = decoyName && elapsed >= 11.4 && elapsed < duration - 1.3 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `Quả bóng bay cao nhất gọi tên: ${winnerName}`
-          : 'Các quả bóng đang lần lượt nổ tung giữa bầu trời!',
+          ? decoyName
+            ? `NỔ BÙM PHÚT CHÓT! Quả bóng sống sót là: ${winnerName}`
+            : `Quả bóng bay cao nhất gọi tên: ${winnerName}`
+          : isTwistWindow
+            ? `BÙM!! Quả bóng bay cao nhất của ${decoyName} vừa nổ tung!!`
+            : apparent
+              ? `Bóng của ${apparent} bay vút lên cao nhất rồi... Khoan!!`
+              : 'Các quả bóng đang lần lượt nổ tung giữa bầu trời!',
         remainingText: `Bóng còn bay: ${remaining.length}/${balloons.length}`,
         winner: finished ? winnerName : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
@@ -487,7 +648,6 @@ export function createBalloonPopEngine(): Game2DEngine {
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
 
-      // Soft clouds
       ctx.fillStyle = 'rgba(255,255,255,0.65)';
       [0.2, 0.55, 0.85].forEach((cxRatio, i) => {
         const cx = ((cxRatio * width + elapsed * (12 + i * 5)) % (width + 120)) - 60;
@@ -503,7 +663,6 @@ export function createBalloonPopEngine(): Game2DEngine {
         if (b.popped) return;
         const swayX = b.x + Math.sin(elapsed * 2.5 + b.swayOffset) * 8;
 
-        // String
         ctx.strokeStyle = '#475569';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -511,7 +670,6 @@ export function createBalloonPopEngine(): Game2DEngine {
         ctx.lineTo(swayX, b.y + 62);
         ctx.stroke();
 
-        // Balloon body
         ctx.beginPath();
         ctx.ellipse(swayX, b.y, 24, 29, 0, 0, Math.PI * 2);
         ctx.fillStyle = b.color;
@@ -527,7 +685,7 @@ export function createBalloonPopEngine(): Game2DEngine {
 }
 
 // ============================================================================
-// GAME 20: Đập Hộp Ngôi Sao Pinata (Swinging Mystery Pinata)
+// GAME 20: Đập Hộp Ngôi Sao Pinata (Swinging Mystery Pinata + Surprise Tag Drop)
 // ============================================================================
 export function createMysteryPinataEngine(): Game2DEngine {
   interface Tag {
@@ -535,45 +693,61 @@ export function createMysteryPinataEngine(): Game2DEngine {
     color: string;
     active: boolean;
     isWinner: boolean;
+    isDecoy: boolean;
     dropAt: number;
   }
 
   let tags: Tag[] = [];
   let winnerName = '';
+  let decoyName: string | null = null;
   let swingAngle = 0;
   let hits = 0;
   let nextHitAt = 0.7;
   let burstParticles: { x: number; y: number; vx: number; vy: number; color: string }[] = [];
   let finished = false;
+  let twistSoundPlayed = false;
   const duration = 15.0;
 
   return {
-    init(students, fairWinnerIndex) {
+    init(students, fairWinnerIndex, _w, _h, twistEnabled = true) {
       const { contenders, winnerIdxInContenders } = selectContenders(students, fairWinnerIndex, 10);
       winnerName = contenders[winnerIdxInContenders];
+      const decoyIdx = pickDecoyIndex(contenders.length, winnerIdxInContenders, twistEnabled);
+      decoyName = decoyIdx !== null ? contenders[decoyIdx] : null;
       hits = 0;
       nextHitAt = 0.65;
       burstParticles = [];
       finished = false;
+      twistSoundPlayed = false;
 
-      const losers = contenders
+      const others = contenders
         .map((_, i) => i)
-        .filter((i) => i !== winnerIdxInContenders)
+        .filter((i) => i !== winnerIdxInContenders && i !== decoyIdx)
         .sort(() => Math.random() - 0.5);
 
-      tags = contenders.map((name, i) => ({
-        name,
-        color: ARENA_PALETTE[i % ARENA_PALETTE.length],
-        active: true,
-        isWinner: i === winnerIdxInContenders,
-        dropAt:
-          i === winnerIdxInContenders
-            ? 999
-            : 0.9 + ((losers.indexOf(i) + 1) / Math.max(1, losers.length)) * (duration - 1.3),
-      }));
+      tags = contenders.map((name, i) => {
+        const isWinner = i === winnerIdxInContenders;
+        const isDecoy = decoyIdx !== null && i === decoyIdx;
+        let dropAt = 999;
+        if (isDecoy) {
+          dropAt = duration - 0.65;
+        } else if (!isWinner) {
+          dropAt = 0.9 + ((others.indexOf(i) + 1) / Math.max(1, others.length)) * (duration - 3.6);
+        }
+        return {
+          name,
+          color: ARENA_PALETTE[i % ARENA_PALETTE.length],
+          active: true,
+          isWinner,
+          isDecoy,
+          dropAt,
+        };
+      });
     },
 
     update(dt, elapsed, width, height, soundEnabled): CanvasEngineState {
+      const t = Math.min(1, elapsed / duration);
+      const isTwistWindow = decoyName !== null && elapsed >= duration - 1.3 && !finished;
       swingAngle = Math.sin(elapsed * 4.5) * 0.25;
 
       if (elapsed >= nextHitAt && !finished) {
@@ -598,28 +772,43 @@ export function createMysteryPinataEngine(): Game2DEngine {
       });
       burstParticles = burstParticles.filter((p) => p.y < height + 20);
 
-      tags.forEach((t) => {
-        if (t.active && !t.isWinner && elapsed >= t.dropAt) {
-          t.active = false;
+      tags.forEach((tag) => {
+        if (tag.active && !tag.isWinner && elapsed >= tag.dropAt) {
+          tag.active = false;
           playPop(soundEnabled);
         }
       });
 
-      const activeTags = tags.filter((t) => t.active);
-      if (activeTags.length <= 1 && !finished) {
+      if (isTwistWindow && !twistSoundPlayed) {
+        twistSoundPlayed = true;
+        playBoing(soundEnabled);
+      }
+
+      const activeTags = tags.filter((tag) => tag.active);
+      if (activeTags.length <= 1 && t >= 0.96 && !finished) {
         finished = true;
       }
 
+      const apparent = decoyName && elapsed >= 11.4 && elapsed < duration - 1.3 ? decoyName : undefined;
+
       return {
         statusText: finished
-          ? `Pinata vỡ òa! Tên được gọi: ${winnerName}`
-          : 'Đang gõ hộp Pinata — Các thẻ tên rơi dần!',
+          ? decoyName
+            ? `CÚ ĐẬP BẤT NGỜ! Tên cuối cùng còn lại: ${winnerName}`
+            : `Pinata vỡ òa! Tên được gọi: ${winnerName}`
+          : isTwistWindow
+            ? `RƠI THẺ PHÚT CHÓT!! Thẻ vàng của ${decoyName} vừa rớt xuống đất!!`
+            : apparent
+              ? `Thẻ của ${apparent} đang tỏa sáng — Sắp thắng rồi?!`
+              : 'Đang gõ hộp Pinata — Các thẻ tên rơi dần!',
         remainingText: `Thẻ tên còn lại: ${activeTags.length}/${tags.length}`,
         winner: finished ? winnerName : null,
+        apparentPick: apparent,
+        isTwistMoment: isTwistWindow,
       };
     },
 
-    draw(ctx, width, height) {
+    draw(ctx, width, height, elapsed) {
       ctx.fillStyle = '#FDF2F8';
       ctx.fillRect(0, 0, width, height);
 
@@ -627,7 +816,6 @@ export function createMysteryPinataEngine(): Game2DEngine {
       const pivotY = 16;
       const ropeLen = height * 0.26;
 
-      // Swinging Pinata Star
       ctx.save();
       ctx.translate(pivotX, pivotY);
       ctx.rotate(swingAngle);
@@ -659,13 +847,11 @@ export function createMysteryPinataEngine(): Game2DEngine {
       }
       ctx.restore();
 
-      // Candy particles
       burstParticles.forEach((p) => {
         ctx.fillStyle = p.color;
         ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
       });
 
-      // Active student tags arranged neatly below
       const activeList = tags.filter((t) => t.active);
       const cols = Math.min(5, activeList.length);
       const startY = height * 0.68;
@@ -675,15 +861,16 @@ export function createMysteryPinataEngine(): Game2DEngine {
         const spacing = (width - 80) / Math.max(1, cols);
         const tx = 40 + (col + 0.5) * spacing;
         const ty = startY + row * 44;
+        const isFakeGold = decoyName !== null && tag.isDecoy && elapsed >= 11.4 && elapsed < duration - 1.3;
         drawNamePill(
           ctx,
           tag.name,
           tx,
           ty,
-          finished ? '#FEF3C7' : '#FFFFFF',
+          finished || isFakeGold ? '#FEF3C7' : '#FFFFFF',
           '#0F172A',
           11.5,
-          finished ? '#D97706' : tag.color
+          finished || isFakeGold ? '#D97706' : tag.color
         );
       });
     },

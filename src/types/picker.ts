@@ -53,10 +53,18 @@ export interface CanvasEngineState {
   statusText: string;
   remainingText: string;
   winner: string | null;
+  apparentPick?: string;
+  isTwistMoment?: boolean;
 }
 
 export interface Game2DEngine {
-  init: (students: string[], winnerIndex: number, width: number, height: number) => void;
+  init: (
+    students: string[],
+    winnerIndex: number,
+    width: number,
+    height: number,
+    twistEnabled?: boolean
+  ) => void;
   update: (dt: number, elapsed: number, width: number, height: number, soundEnabled: boolean) => CanvasEngineState;
   draw: (ctx: CanvasRenderingContext2D, width: number, height: number, elapsed: number) => void;
 }

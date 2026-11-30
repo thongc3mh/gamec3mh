@@ -11,6 +11,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { createEngineById } from '../games2d/engineRegistry';
 import { ARENA_PALETTE, shortDisplayName } from '../games2d/canvasHelpers';
@@ -83,6 +84,9 @@ export const CanvasGameRunner: React.FC<CanvasGameRunnerProps> = ({
   const [plannedWinner, setPlannedWinner] = useState<string | null>(null);
 
   const [is3D4D, setIs3D4D] = useState(true);
+  const [twistEnabled, setTwistEnabled] = useState(true);
+  const [apparentPick, setApparentPick] = useState<string | null>(null);
+  const [isTwistMoment, setIsTwistMoment] = useState(false);
   const [roundSeed, setRoundSeed] = useState(0);
   const [commentaryText, setCommentaryText] = useState(
     'MC Sân Khấu: Sân khấu 3D/4D đã sẵn sàng! Ai sẽ là ngôi sao lên bảng hôm nay?'
@@ -103,6 +107,8 @@ export const CanvasGameRunner: React.FC<CanvasGameRunnerProps> = ({
     setProgress(0);
     setWinnerName(null);
     setPlannedWinner(null);
+    setApparentPick(null);
+    setIsTwistMoment(false);
     setActiveBubble(null);
     confettiRef.current = [];
     setStatusText('Nhấn "Bắt đầu trò chơi" để khởi động màn chọn ngẫu nhiên!');
@@ -184,13 +190,15 @@ export const CanvasGameRunner: React.FC<CanvasGameRunnerProps> = ({
     setRoundSeed(seed);
     setPlannedWinner(chosen);
     setWinnerName(null);
+    setApparentPick(null);
+    setIsTwistMoment(false);
     setActiveBubble(null);
     setProgress(0);
     confettiRef.current = [];
 
     const engine = createEngineById(game.id);
     engineRef.current = engine;
-    engine.init(availableStudents, fairIdx, width, height);
+    engine.init(availableStudents, fairIdx, width, height, twistEnabled);
 
     playStart(soundEnabled);
     phaseRef.current = 'RUNNING';
@@ -238,6 +246,18 @@ export const CanvasGameRunner: React.FC<CanvasGameRunnerProps> = ({
       const state = engine.update(dt, elapsed, width, height, soundEnabledRef.current);
       setStatusText(state.statusText);
       setRemainingText(state.remainingText);
+      setApparentPick(state.apparentPick ?? null);
+      setIsTwistMoment(Boolean(state.isTwistMoment));
+
+      if (state.isTwistMoment) {
+        setCommentaryText(
+          'MC Sân Khấu: KHOAN ĐÃ!! CHƯA HẾT GIỜ MÀ — CÚ LẬT KÈO PHÚT CHÓT KHÔNG TƯỞNG!!'
+        );
+      } else if (state.apparentPick) {
+        setCommentaryText(
+          `MC Sân Khấu: Ôi giời ơi! Kết quả gần như gọi tên ${state.apparentPick} rồi... Khoan đã?!`
+        );
+      }
 
       if (state.winner && !revealed) {
         revealed = true;
@@ -245,6 +265,8 @@ export const CanvasGameRunner: React.FC<CanvasGameRunnerProps> = ({
         phaseRef.current = 'WINNER';
         setPhase('WINNER');
         setProgress(1);
+        setApparentPick(null);
+        setIsTwistMoment(false);
         setActiveBubble(null);
         setWinnerName(state.winner);
         setCommentaryText(getWinnerQuip(state.winner, seed));
@@ -304,6 +326,8 @@ export const CanvasGameRunner: React.FC<CanvasGameRunnerProps> = ({
     setPhase('WINNER');
     setProgress(1);
     setElapsedSec(15);
+    setApparentPick(null);
+    setIsTwistMoment(false);
     setActiveBubble(null);
     setWinnerName(finalName);
     setStatusText(`Kết quả: ${finalName}`);
@@ -364,6 +388,22 @@ export const CanvasGameRunner: React.FC<CanvasGameRunnerProps> = ({
           >
             <Box className="h-4 w-4" />
             <span>{is3D4D ? 'Sân khấu 3D / 4D: Bật' : 'Chế độ 2D nhẹ'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playClick(soundEnabled);
+              setTwistEnabled((v) => !v);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition-colors ${
+              twistEnabled
+                ? 'border-amber-500 bg-amber-500 text-slate-950 hover:bg-amber-400'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Zap className="h-4 w-4" />
+            <span>{twistEnabled ? 'Lật kèo phút chót: Bật' : 'Lật kèo: Tắt'}</span>
           </button>
 
           <button
@@ -501,6 +541,22 @@ export const CanvasGameRunner: React.FC<CanvasGameRunnerProps> = ({
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 border-4 border-amber-400/70 shadow-[inset_0_0_60px_rgba(245,158,11,0.42)]"
               />
+            )}
+
+            {/* Apparent Fake-Out vs Plot Twist Banner */}
+            {phase === 'RUNNING' && isTwistMoment && (
+              <div className="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-xl border-2 border-amber-300 bg-red-600 px-4 py-2 text-center text-white shadow-xl">
+                <div className="font-display text-sm font-bold tracking-wide sm:text-base">
+                  CÚ LẬT KÈO PHÚT CHÓT!! ĐỔI NGƯỜI RỒI!!
+                </div>
+              </div>
+            )}
+            {phase === 'RUNNING' && !isTwistMoment && apparentPick && (
+              <div className="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-xl border-2 border-amber-400 bg-slate-950/90 px-4 py-2 text-center text-white shadow-lg">
+                <div className="text-xs font-semibold text-amber-300">
+                  Gần hết giờ — Đang chọn: <span className="font-bold text-white">{apparentPick}</span> ?!
+                </div>
+              </div>
             )}
 
             {/* Funny Floating Speech Bubble (3D/4D Comedy) */}
